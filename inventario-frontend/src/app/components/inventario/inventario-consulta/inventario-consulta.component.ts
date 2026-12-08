@@ -1,4 +1,4 @@
-import {Component, OnInit, inject, signal, ViewChild, effect, viewChild} from '@angular/core';
+import { Component, OnInit, inject, signal, effect, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { MatTableDataSource, MatTableModule } from '@angular/material/table';
 import { MatPaginator, MatPaginatorModule } from '@angular/material/paginator';
@@ -9,10 +9,9 @@ import { MatCardModule } from '@angular/material/card';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { RouterLink } from '@angular/router';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { forkJoin } from 'rxjs';
 
 import { InventarioService } from '../../../services/inventario.service';
-import { ProductoService } from '../../../services/producto.service';
+import { Mensaje } from '../../../core/mensaje';
 
 export interface MaterialConsulta {
   idProducto: number;
@@ -38,7 +37,7 @@ export interface MaterialConsulta {
 export class InventarioConsultaComponent implements OnInit {
 
   private inventarioService = inject(InventarioService);
-  private productoService = inject(ProductoService);
+  private mensaje = inject(Mensaje);
 
   cargando = signal<boolean>(true);
   displayedColumns: string[] = ['producto', 'marca', 'stockGlobal', 'desglose'];
@@ -61,8 +60,9 @@ export class InventarioConsultaComponent implements OnInit {
     });
 
     this.dataSource.filterPredicate = (data: MaterialConsulta, filter: string) => {
-      const marcasStr = data.marcas.join(' ');
-      const searchStr = (data.sku + data.nombreGenerico + marcasStr).toLowerCase();
+      const marcasStr = (data.marcas || []).join(' ');
+      const bodegasStr = (data.desglosePorBodega || []).map(b => b.nombreBodega).join(' ');
+      const searchStr = (data.sku + ' ' + data.nombreGenerico + ' ' + marcasStr + ' ' + bodegasStr).toLowerCase();
       return searchStr.includes(filter);
     };
   }
@@ -74,93 +74,14 @@ export class InventarioConsultaComponent implements OnInit {
   cargarDatos() {
     this.cargando.set(true);
 
-    forkJoin({
-      productosBase: this.productoService.getProductosActivos(),
-      inventarios: this.inventarioService.listarInventarioConsolidado()
-    }).subscribe({
-      next: (res) => {
-        const map = new Map<number, MaterialConsulta>();
-
-        const productoMap = new Map<number, any>();
-        res.productosBase.forEach(p => productoMap.set(p.idProducto!, p));
-
-        res.productosBase.forEach(p => {
-          if (p.esGenerico || (!p.esGenerico && !p.productoPadre)){
-            map.set(p.idProducto!, {
-              idProducto: p.idProducto!,
-              sku: p.skuproducto,
-              nombreGenerico: p.nombreproducto,
-              marcas: [],
-              unidadMedida: p.unidadMedida?.abreviaturaunidadmedida || 'U',
-              totalStockGlobal: 0,
-              desglosePorBodega: []
-            });
-          }
-        });
-
-        // Mapa temporal para agrupar por bodega: Map<idGenerico, Map<nombreBodega, cantidad>>
-        const sumadorBodegas = new Map<number, Map<string, number>>();
-
-        // Set para evitar marcas duplicadas por cada producto genérico
-        const marcasSet = new Map<number, Set<string>>();
-
-        // Sumamos el inventario físico y recolectamos sus marcas
-        res.inventarios.forEach((inv: any) => {
-          const productoFisico = inv.producto;
-
-          // Si tiene padre, se suma al padre. Si no, se suma a sí mismo.
-          const idTarget = productoFisico.productoPadre ? productoFisico.productoPadre.idProducto : productoFisico.idProducto;
-
-          if (map.has(idTarget)) {
-            const item = map.get(idTarget)!;
-            item.totalStockGlobal += inv.cantidad_actual;
-
-            // Extraer la marca del producto físico actual
-            const nombreMarca = productoFisico.modelo?.marca?.nombremarca;
-            if (nombreMarca) {
-              if (!marcasSet.has(idTarget)) {
-                marcasSet.set(idTarget, new Set<string>());
-              }
-              marcasSet.get(idTarget)!.add(nombreMarca);
-            }
-
-            // Lógica para agrupar las cantidades por nombre de bodega
-            if (!sumadorBodegas.has(idTarget)) {
-              sumadorBodegas.set(idTarget, new Map<string, number>());
-            }
-
-            const bodegasDelItem = sumadorBodegas.get(idTarget)!;
-            const nombreBod = inv.bodega.nombrebodega;
-            bodegasDelItem.set(nombreBod, (bodegasDelItem.get(nombreBod) || 0) + inv.cantidad_actual);
-          }
-        });
-
-        // Trasladamos los datos del sumador y del set de marcas al objeto final
-        map.forEach((item, idGenerico) => {
-
-          // Asignar marcas únicas encontradas
-          if (marcasSet.has(idGenerico)) {
-            item.marcas = Array.from(marcasSet.get(idGenerico)!);
-          }
-
-          const bodegas = sumadorBodegas.get(idGenerico);
-          if (bodegas) {
-            bodegas.forEach((cantidad, nombreBodega) => {
-              item.desglosePorBodega.push({ nombreBodega, cantidad });
-            });
-          }
-        });
-
-        // Ordenamos alfabéticamente
-        const dataFinal = Array.from(map.values()).sort((a, b) =>
-          a.nombreGenerico.localeCompare(b.nombreGenerico, 'es', { sensitivity: 'base' })
-        );
-
-        this.dataSource.data = dataFinal;
+    this.inventarioService.consultarDisponibilidadMateriales().subscribe({
+      next: (data: MaterialConsulta[]) => {
+        this.dataSource.data = data;
         this.cargando.set(false);
       },
       error: (err) => {
-        console.error('Error cargando consulta general', err);
+        const msg = err.error?.mensaje || err.error?.message || 'Error al cargar la consulta de materiales';
+        this.mensaje.open(msg, 'error');
         this.cargando.set(false);
       }
     });

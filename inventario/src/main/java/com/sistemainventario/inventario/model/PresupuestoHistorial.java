@@ -29,6 +29,14 @@ public class PresupuestoHistorial {
     @Column(name = "fecha", nullable = false)
     private Instant fecha;
 
+    @Column(name = "detalle_cambio", columnDefinition = "TEXT")
+    private String detalleCambio;
+
+    public PresupuestoHistorial(Presupuesto presupuesto, Usuario usuario, String accion, String detalleCambio) {
+        this(presupuesto, usuario, accion);
+        this.detalleCambio = detalleCambio;
+    }
+
     public PresupuestoHistorial(Presupuesto presupuesto, Usuario usuario, String accion) {
         this.presupuesto = presupuesto;
         this.usuario = usuario;
@@ -77,6 +85,14 @@ public class PresupuestoHistorial {
 
     public void setFecha(Instant fecha) {
         this.fecha = fecha;
+    }
+
+    public String getDetalleCambio() {
+        return detalleCambio;
+    }
+
+    public void setDetalleCambio(String detalleCambio) {
+        this.detalleCambio = detalleCambio;
     }
 
     

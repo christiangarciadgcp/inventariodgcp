@@ -68,6 +68,7 @@ export interface PresupuestoHistorial {
   usuario: Usuario;
   accion: string;
   fecha: string;
+  detalleCambio?: string | null;
 }
 
 export interface Presupuesto {
@@ -132,4 +133,40 @@ export interface SubItemDespacho {
   esMaterial?: boolean;
   bodegaOrigen: string;
   cantidad: number;
+}
+
+export interface CambioCabecera {
+  campo: string;
+  antes: string;
+  despues: string;
+}
+
+export interface CambioMaterial {
+  idProducto: number;
+  nombreProducto: string;
+  unidadMedida: string;
+  cantidadAntes: number;
+  cantidadDespues: number;
+}
+
+export interface ItemSnapshotPresupuesto {
+  idProducto: number;
+  nombreProducto: string;
+  unidadMedida: string;
+  cantidad: number;
+}
+
+export interface EstadoAnteriorPresupuesto {
+  destino: string;
+  nombreProyecto: string;
+  observaciones: string;
+  items: ItemSnapshotPresupuesto[];
+}
+
+export interface PresupuestoCambioAuditoria {
+  cambiosCabecera: CambioCabecera[];
+  materialesAgregados: CambioMaterial[];
+  materialesEliminados: CambioMaterial[];
+  materialesModificados: CambioMaterial[];
+  estadoAnterior: EstadoAnteriorPresupuesto;
 }

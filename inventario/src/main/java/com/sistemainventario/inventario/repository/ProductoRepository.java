@@ -127,5 +127,12 @@ public interface ProductoRepository extends JpaRepository<Producto, Integer>{
             Pageable pageable);
 
 
-        
+       @Query("SELECT p.idProducto, p.skuproducto, p.nombreproducto, COALESCE(u.abreviaturaunidadmedida, 'U') " +
+       "FROM Producto p " +
+       "LEFT JOIN p.unidadMedida u " +
+       "WHERE p.activo = true " +
+       "AND (COALESCE(p.esGenerico, false) = true OR p.productoPadre IS NULL) " +
+       "ORDER BY LOWER(p.nombreproducto) ASC")
+    List<Object[]> findResumenBaseYStandaloneActivos();
+
 }

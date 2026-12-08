@@ -75,6 +75,9 @@
               </div>
 
               <div class="step-dot d-flex justify-content-center align-items-center text-white mx-auto shadow"
+                   [class.step-dot-clickable]="h.detalleCambio"
+                   [matTooltip]="h.detalleCambio ? 'Ver qué cambió en esta edición' : ''"
+                   (click)="h.detalleCambio && verCambiosHistorial(h)"
                    [ngClass]="{
                      'tl-creacion': h.accion === 'CREACION',
                      'tl-edicion': h.accion === 'EDICION',
@@ -119,6 +122,16 @@
                   {{ h.fecha | date:'dd/MMM/yyyy' }} <br>
                   {{ h.fecha | date:'h:mm a' }}
                 </div>
+
+<!--                @if (h.detalleCambio) {-->
+<!--                  <button type="button"-->
+<!--                          class="btn-ver-cambios mt-2"-->
+<!--                          (click)="verCambiosHistorial(h)"-->
+<!--                          matTooltip="Ver detalle de lo modificado y estado anterior">-->
+<!--                    <mat-icon>compare_arrows</mat-icon>-->
+<!--                    <span>Ver cambios</span>-->
+<!--                  </button>-->
+<!--                }-->
               </div>
 
             </div>

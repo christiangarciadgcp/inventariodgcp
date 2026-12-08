@@ -42,4 +42,17 @@ public interface InventarioRepository extends JpaRepository<Inventario, Inventar
     List<Inventario> findInventarioConsolidadoExistente();
 
 
+    @Query("SELECT COALESCE(pad.idProducto, p.idProducto), b.nombrebodega, ma.nombremarca, SUM(i.cantidad_actual) " +
+           "FROM Inventario i " +
+           "JOIN i.producto p " +
+           "LEFT JOIN p.productoPadre pad " +
+           "JOIN i.bodega b " +
+           "LEFT JOIN p.modelo m " +
+           "LEFT JOIN m.marca ma " +
+           "WHERE i.cantidad_actual > 0 " +
+           "AND p.activo = true " +
+           "AND b.bodegaTipo.idBodegaTipo <> 1 " +
+           "GROUP BY COALESCE(pad.idProducto, p.idProducto), b.nombrebodega, ma.nombremarca")
+    List<Object[]> findStockAgrupadoParaConsulta();
+    
 }

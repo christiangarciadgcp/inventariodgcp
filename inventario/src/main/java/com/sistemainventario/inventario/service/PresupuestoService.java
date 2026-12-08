@@ -1,17 +1,25 @@
 package com.sistemainventario.inventario.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sistemainventario.inventario.dto.*;
 import com.sistemainventario.inventario.model.*;
 import com.sistemainventario.inventario.repository.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.text.Collator;
 import java.time.Instant;
 import java.time.Year;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -31,6 +39,7 @@ public class PresupuestoService {
     private final PresupuestoHistorialRepository presupuestoHistorialRepository;
     private final NotificacionService notificacionService;
     private final AsignacionDetalleRepository asignacionDetalleRepository;
+    private final ObjectMapper objectMapper;
 
     public PresupuestoService(PresupuestoRepository presupuestoRepository,
                               PresupuestoDetalleRepository presupuestoDetalleRepository,
@@ -42,7 +51,8 @@ public class PresupuestoService {
                               UbicacionRepository ubicacionRepository,
                               PresupuestoHistorialRepository presupuestoHistorialRepository,
                               NotificacionService notificacionService,
-                              AsignacionDetalleRepository asignacionDetalleRepository) {
+                              AsignacionDetalleRepository asignacionDetalleRepository,
+                              ObjectMapper objectMapper) {
         this.presupuestoRepository = presupuestoRepository;
         this.presupuestoDetalleRepository = presupuestoDetalleRepository;
         this.inventarioRepository = inventarioRepository;
@@ -54,6 +64,7 @@ public class PresupuestoService {
         this.presupuestoHistorialRepository = presupuestoHistorialRepository;
         this.notificacionService = notificacionService;
         this.asignacionDetalleRepository = asignacionDetalleRepository;
+        this.objectMapper = objectMapper;
     }
 
     private boolean esCategoriaMaterial(Producto p) {
@@ -74,16 +85,209 @@ public class PresupuestoService {
         return b.getBodegaTipo() == null || b.getBodegaTipo().getIdBodegaTipo() != 1;
     }
 
+    private String normalizarTexto(String texto) {
+        return texto == null ? "" : texto.trim();
+    }
+
+    private String obtenerAbreviaturaUnidad(Producto p) {
+        if (p == null || p.getUnidadMedida() == null) {
+            return "u";
+        }
+        String abrev = p.getUnidadMedida().getAbreviaturaunidadmedida();
+        if (abrev != null && !abrev.trim().isEmpty()) {
+            return abrev.trim();
+        }
+        String nombre = p.getUnidadMedida().getNombreunidadmedida();
+        return (nombre != null && !nombre.trim().isEmpty()) ? nombre.trim() : "u";
+    }
+
+    private PresupuestoCambioAuditoriaDTO construirAuditoriaCambios(
+            Presupuesto presupuestoAnterior,
+            List<PresupuestoDetalle> detallesAntiguos,
+            Ubicacion ubicacionNueva,
+            PresupuestoCreacionDTO dtoNuevo,
+            Map<Integer, Producto> productosNuevosResueltos) {
+
+        PresupuestoCambioAuditoriaDTO auditoria = new PresupuestoCambioAuditoriaDTO();
+
+        // 1. Cabecera antes vs después
+        String destinoAntes = presupuestoAnterior.getUbicacion() != null
+                ? normalizarTexto(presupuestoAnterior.getUbicacion().getNombreubicacion())
+                : "";
+        String destinoDespues = ubicacionNueva != null
+                ? normalizarTexto(ubicacionNueva.getNombreubicacion())
+                : "";
+
+        String proyectoAntes = normalizarTexto(presupuestoAnterior.getNombre_presupuesto());
+        String proyectoDespues = normalizarTexto(dtoNuevo.getNombrePresupuesto());
+
+        String obsAntes = normalizarTexto(presupuestoAnterior.getObservaciones());
+        String obsDespues = normalizarTexto(dtoNuevo.getObservaciones());
+
+        if (!Objects.equals(destinoAntes, destinoDespues)) {
+            auditoria.getCambiosCabecera().add(
+                    new PresupuestoCambioAuditoriaDTO.CambioCabeceraDTO("Destino", destinoAntes, destinoDespues)
+            );
+        }
+        if (!Objects.equals(proyectoAntes, proyectoDespues)) {
+            auditoria.getCambiosCabecera().add(
+                    new PresupuestoCambioAuditoriaDTO.CambioCabeceraDTO("Área / Proyecto", proyectoAntes, proyectoDespues)
+            );
+        }
+        if (!Objects.equals(obsAntes, obsDespues)) {
+            auditoria.getCambiosCabecera().add(
+                    new PresupuestoCambioAuditoriaDTO.CambioCabeceraDTO(
+                            "Observaciones",
+                            obsAntes.isEmpty() ? "(Sin observaciones)" : obsAntes,
+                            obsDespues.isEmpty() ? "(Sin observaciones)" : obsDespues
+                    )
+            );
+        }
+
+        // 2. Consolidar materiales anteriores (antes de la edición)
+        Map<Integer, PresupuestoCambioAuditoriaDTO.ItemSnapshotDTO> mapaAntes = new LinkedHashMap<>();
+        for (PresupuestoDetalle d : detallesAntiguos) {
+            Integer idProd = d.getProducto().getIdProducto();
+            int cant = d.getCantidad_solicitada() != null ? d.getCantidad_solicitada() : 0;
+
+            PresupuestoCambioAuditoriaDTO.ItemSnapshotDTO existente = mapaAntes.get(idProd);
+            if (existente != null) {
+                existente.setCantidad(existente.getCantidad() + cant);
+            } else {
+                mapaAntes.put(idProd, new PresupuestoCambioAuditoriaDTO.ItemSnapshotDTO(
+                        idProd,
+                        d.getProducto().getNombreproducto(),
+                        obtenerAbreviaturaUnidad(d.getProducto()),
+                        cant
+                ));
+            }
+        }
+
+        // 3. Consolidar materiales nuevos
+        Map<Integer, PresupuestoCambioAuditoriaDTO.ItemSnapshotDTO> mapaDespues = new LinkedHashMap<>();
+        for (PresupuestoCreacionDTO.DetalleItemDTO item : dtoNuevo.getItems()) {
+            Producto prod = productosNuevosResueltos.get(item.getIdProducto());
+            int cant = item.getCantidad() != null ? item.getCantidad() : 0;
+
+            PresupuestoCambioAuditoriaDTO.ItemSnapshotDTO existente = mapaDespues.get(item.getIdProducto());
+            if (existente != null) {
+                existente.setCantidad(existente.getCantidad() + cant);
+            } else {
+                mapaDespues.put(item.getIdProducto(), new PresupuestoCambioAuditoriaDTO.ItemSnapshotDTO(
+                        item.getIdProducto(),
+                        prod != null ? prod.getNombreproducto() : ("Producto #" + item.getIdProducto()),
+                        obtenerAbreviaturaUnidad(prod),
+                        cant
+                ));
+            }
+        }
+
+        // 4. Clasificar agregados, eliminados y modificados
+        for (Map.Entry<Integer, PresupuestoCambioAuditoriaDTO.ItemSnapshotDTO> entry : mapaDespues.entrySet()) {
+            Integer idProd = entry.getKey();
+            PresupuestoCambioAuditoriaDTO.ItemSnapshotDTO itemDespues = entry.getValue();
+            PresupuestoCambioAuditoriaDTO.ItemSnapshotDTO itemAntes = mapaAntes.get(idProd);
+
+            if (itemAntes == null) {
+                auditoria.getMaterialesAgregados().add(new PresupuestoCambioAuditoriaDTO.CambioMaterialDTO(
+                        idProd,
+                        itemDespues.getNombreProducto(),
+                        itemDespues.getUnidadMedida(),
+                        0,
+                        itemDespues.getCantidad()
+                ));
+            } else if (!Objects.equals(itemAntes.getCantidad(), itemDespues.getCantidad())) {
+                auditoria.getMaterialesModificados().add(new PresupuestoCambioAuditoriaDTO.CambioMaterialDTO(
+                        idProd,
+                        itemDespues.getNombreProducto(),
+                        itemDespues.getUnidadMedida(),
+                        itemAntes.getCantidad(),
+                        itemDespues.getCantidad()
+                ));
+            }
+        }
+
+        for (Map.Entry<Integer, PresupuestoCambioAuditoriaDTO.ItemSnapshotDTO> entry : mapaAntes.entrySet()) {
+            Integer idProd = entry.getKey();
+            if (!mapaDespues.containsKey(idProd)) {
+                PresupuestoCambioAuditoriaDTO.ItemSnapshotDTO itemAntes = entry.getValue();
+                auditoria.getMaterialesEliminados().add(new PresupuestoCambioAuditoriaDTO.CambioMaterialDTO(
+                        idProd,
+                        itemAntes.getNombreProducto(),
+                        itemAntes.getUnidadMedida(),
+                        itemAntes.getCantidad(),
+                        0
+                ));
+            }
+        }
+
+        // 5. Ordenar alfabéticamente en español para lectura limpia
+        Collator collatorEs = Collator.getInstance(Locale.forLanguageTag("es"));
+        collatorEs.setStrength(Collator.PRIMARY);
+
+        auditoria.getMaterialesAgregados().sort((a, b) -> collatorEs.compare(a.getNombreProducto(), b.getNombreProducto()));
+        auditoria.getMaterialesEliminados().sort((a, b) -> collatorEs.compare(a.getNombreProducto(), b.getNombreProducto()));
+        auditoria.getMaterialesModificados().sort((a, b) -> collatorEs.compare(a.getNombreProducto(), b.getNombreProducto()));
+
+        List<PresupuestoCambioAuditoriaDTO.ItemSnapshotDTO> itemsAntesOrdenados = new ArrayList<>(mapaAntes.values());
+        itemsAntesOrdenados.sort((a, b) -> collatorEs.compare(a.getNombreProducto(), b.getNombreProducto()));
+
+        // 6. Snapshot del estado exacto previo a la edición
+        PresupuestoCambioAuditoriaDTO.EstadoAnteriorDTO snapshot = new PresupuestoCambioAuditoriaDTO.EstadoAnteriorDTO(
+                destinoAntes,
+                proyectoAntes,
+                obsAntes,
+                itemsAntesOrdenados
+        );
+        auditoria.setEstadoAnterior(snapshot);
+
+        return auditoria;
+    }
+
+    private String serializarAuditoria(PresupuestoCambioAuditoriaDTO auditoria) {
+        try {
+            return objectMapper.writeValueAsString(auditoria);
+        } catch (JsonProcessingException e) {
+            return null;
+        }
+    }
+
+    private void revertirSiTieneReservaEnDespacho(Long idPresupuesto, Producto producto, Integer idUsuario) {
+        if (producto == null || producto.getIdProducto() == null) return;
+
+        List<Integer> idsFisicosARevisar = new ArrayList<>();
+        if (Boolean.TRUE.equals(producto.getEsGenerico())) {
+            List<Producto> hijos = productoRepository.findByProductoPadre_IdProductoAndActivoTrue(producto.getIdProducto());
+            for (Producto h : hijos) {
+                idsFisicosARevisar.add(h.getIdProducto());
+            }
+        } else {
+            idsFisicosARevisar.add(producto.getIdProducto());
+        }
+
+        for (Integer idFisico : idsFisicosARevisar) {
+            int reservado = calcularReservaActivaEnDespacho(idFisico, idPresupuesto);
+            if (reservado > 0) {
+                InventarioId invDespachoId = new InventarioId();
+                invDespachoId.setIdBodega(ID_BODEGA_DESPACHO.intValue());
+                invDespachoId.setIdProducto(idFisico);
+
+                boolean hayStockEnDespacho = inventarioRepository.findById(invDespachoId)
+                        .map(i -> i.getCantidad_actual() != null && i.getCantidad_actual() > 0)
+                        .orElse(false);
+
+                if (hayStockEnDespacho) {
+                    revertirPreparacionMaterial(idPresupuesto, idFisico, idUsuario);
+                }
+            }
+        }
+    }
+
     private static class RespaldoAsignacionInfo {
         int cantidadDisponible = 0;
         List<StockBodegaDTO> etiquetasDesglose = new ArrayList<>();
     }
 
-    /**
-     * Opción A: Verifica si el equipo está reservado en Bodega Asignación (PENDIENTE) o aprobado (ASIGNADO)
-     * para la misma ubicación del presupuesto y aún no ha sido despachado en ningún presupuesto de esa ubicación.
-     * Devuelve únicamente el badge limpio de su bodega física de origen.
-     */
     private RespaldoAsignacionInfo calcularRespaldoPorAsignacion(Integer idProductoFisico, Integer idUbicacion, int stockEnBodegasFisicas) {
         RespaldoAsignacionInfo info = new RespaldoAsignacionInfo();
         List<AsignacionDetalle> asignaciones = asignacionDetalleRepository
@@ -94,7 +298,7 @@ public class PresupuestoService {
         }
 
         int totalEnAsignacionesUbicacion = 0;
-        Map<String, Integer> bodegasOrigen = new java.util.LinkedHashMap<>();
+        Map<String, Integer> bodegasOrigen = new LinkedHashMap<>();
 
         for (AsignacionDetalle ad : asignaciones) {
             String estadoDetalle = ad.getEstado();
@@ -114,7 +318,6 @@ public class PresupuestoService {
             if (disponibleSinDocumentar > 0) {
                 info.cantidadDisponible = disponibleSinDocumentar;
 
-                // Mostrar solo el badge normal de su bodega física de origen
                 if (stockEnBodegasFisicas == 0) {
                     for (Map.Entry<String, Integer> entry : bodegasOrigen.entrySet()) {
                         info.etiquetasDesglose.add(new StockBodegaDTO(entry.getKey(), Math.min(entry.getValue(), disponibleSinDocumentar)));
@@ -152,7 +355,7 @@ public class PresupuestoService {
     @Transactional(readOnly = true)
     public List<PresupuestoDetalle> listarDetallePresupuesto(Long idPresupuesto) {
         Presupuesto presupuesto = presupuestoRepository.findById(idPresupuesto)
-            .orElseThrow(() -> new RuntimeException("Presupuesto no encontrado"));
+                .orElseThrow(() -> new RuntimeException("Presupuesto no encontrado"));
 
         List<PresupuestoDetalle> crudos = presupuestoDetalleRepository.findByPresupuesto(presupuesto);
         Map<Integer, PresupuestoDetalle> consolidados = new HashMap<>();
@@ -180,6 +383,10 @@ public class PresupuestoService {
 
     @Transactional
     public Presupuesto crearPresupuesto(PresupuestoCreacionDTO dto) {
+        if (dto.getItems() == null || dto.getItems().isEmpty()) {
+            throw new RuntimeException("Debe agregar al menos un producto al presupuesto.");
+        }
+
         Usuario usuario = usuarioRepository.findById(dto.getIdUsuario())
                 .orElseThrow(() -> new RuntimeException("Usuario no encontrado"));
 
@@ -194,7 +401,7 @@ public class PresupuestoService {
         presupuesto.setFecha_creacion(Instant.now());
         presupuesto.setFecha_modificacion(Instant.now());
         presupuesto.setEstado("PENDIENTE");
-        
+
         Presupuesto presupuestoGuardado = presupuestoRepository.save(presupuesto);
 
         for (PresupuestoCreacionDTO.DetalleItemDTO item : dto.getItems()) {
@@ -205,7 +412,8 @@ public class PresupuestoService {
             detalle.setPresupuesto(presupuestoGuardado);
             detalle.setProducto(producto);
             detalle.setCantidad_solicitada(item.getCantidad());
-            
+            detalle.setCantidad_despachada(0);
+
             presupuestoDetalleRepository.save(detalle);
         }
         presupuestoHistorialRepository.save(new PresupuestoHistorial(presupuesto, usuario, "CREACION"));
@@ -218,23 +426,79 @@ public class PresupuestoService {
     @Transactional
     public Presupuesto actualizarPresupuesto(Long id, PresupuestoCreacionDTO dto) {
         Presupuesto presupuesto = this.obtenerPorId(id);
-        if ("CANCELADO".equals(presupuesto.getEstado())) throw new RuntimeException("No se puede editar.");
+        if ("CANCELADO".equals(presupuesto.getEstado())) {
+            throw new RuntimeException("No se puede editar un presupuesto cancelado.");
+        }
 
-        Usuario usuarioEditor = usuarioRepository.findById(dto.getIdUsuario()).orElseThrow();
-        Ubicacion ubicacion = ubicacionRepository.findById(dto.getIdUbicacion()).orElseThrow();
+        if (dto.getItems() == null || dto.getItems().isEmpty()) {
+            throw new RuntimeException("Debe agregar al menos un producto al presupuesto.");
+        }
 
-        presupuesto.setNombre_presupuesto(dto.getNombrePresupuesto());
-        presupuesto.setUbicacion(ubicacion);
-        presupuesto.setObservaciones(dto.getObservaciones());
-        presupuesto.setFecha_modificacion(Instant.now());
+        Usuario usuarioEditor = usuarioRepository.findById(dto.getIdUsuario())
+                .orElseThrow(() -> new RuntimeException("Usuario no encontrado"));
+        Ubicacion ubicacion = ubicacionRepository.findById(dto.getIdUbicacion())
+                .orElseThrow(() -> new RuntimeException("Ubicacion no encontrada"));
 
         List<PresupuestoDetalle> detallesAntiguos = presupuestoDetalleRepository.findByPresupuesto(presupuesto);
+
+        // Pre-resolver productos nuevos para validar y construir auditoría ANTES de mutar el presupuesto
+        Map<Integer, Producto> productosNuevosResueltos = new HashMap<>();
+        for (PresupuestoCreacionDTO.DetalleItemDTO item : dto.getItems()) {
+            if (item.getCantidad() == null || item.getCantidad() <= 0) {
+                throw new RuntimeException("Todas las cantidades deben ser mayores a cero.");
+            }
+            productosNuevosResueltos.computeIfAbsent(item.getIdProducto(), idProd ->
+                    productoRepository.findById(idProd)
+                            .orElseThrow(() -> new RuntimeException("Producto no encontrado ID: " + idProd))
+            );
+        }
+
+        PresupuestoCambioAuditoriaDTO auditoriaCambios = construirAuditoriaCambios(
+                presupuesto,
+                detallesAntiguos,
+                ubicacion,
+                dto,
+                productosNuevosResueltos
+        );
+
         Map<Integer, Integer> despachadosGenericos = detallesAntiguos.stream()
                 .collect(Collectors.groupingBy(
                         d -> d.getProducto().getIdProducto(),
                         Collectors.summingInt(d -> d.getCantidad_despachada() != null ? d.getCantidad_despachada() : 0)
                 ));
 
+        Set<Integer> idsNuevos = dto.getItems().stream()
+                .map(PresupuestoCreacionDTO.DetalleItemDTO::getIdProducto)
+                .collect(Collectors.toSet());
+
+        // 1. Impedir eliminar productos que ya tienen entregas despachadas
+        for (Map.Entry<Integer, Integer> entry : despachadosGenericos.entrySet()) {
+            if (entry.getValue() > 0 && !idsNuevos.contains(entry.getKey())) {
+                String nombreProd = detallesAntiguos.stream()
+                        .filter(d -> d.getProducto().getIdProducto().equals(entry.getKey()))
+                        .map(d -> d.getProducto().getNombreproducto())
+                        .findFirst()
+                        .orElse("ID " + entry.getKey());
+                throw new RuntimeException("No se puede eliminar '" + nombreProd + "' porque ya tiene " + entry.getValue() + " unidades despachadas.");
+            }
+        }
+
+        // 2. Actualizar cabecera
+        presupuesto.setNombre_presupuesto(dto.getNombrePresupuesto());
+        presupuesto.setUbicacion(ubicacion);
+        presupuesto.setObservaciones(dto.getObservaciones());
+        presupuesto.setFecha_modificacion(Instant.now());
+
+        // 3. Si el usuario eliminó un producto que ya tenía reserva en Bodega Despacho (ID 1), revertirla
+        Set<Integer> productosRevertidos = new HashSet<>();
+        for (PresupuestoDetalle d : detallesAntiguos) {
+            Integer idProdAntiguo = d.getProducto().getIdProducto();
+            if (!idsNuevos.contains(idProdAntiguo) && productosRevertidos.add(idProdAntiguo)) {
+                revertirSiTieneReservaEnDespacho(id, d.getProducto(), dto.getIdUsuario());
+            }
+        }
+
+        // 4. Eliminar únicamente las filas pendientes (sin despachos previos)
         for (PresupuestoDetalle d : detallesAntiguos) {
             if (d.getCantidad_despachada() == null || d.getCantidad_despachada() == 0) {
                 presupuestoDetalleRepository.delete(d);
@@ -242,12 +506,13 @@ public class PresupuestoService {
         }
         presupuestoDetalleRepository.flush();
 
+        // 5. Registrar los nuevos productos y saldos pendientes actualizados
         boolean hayNuevosPendientes = false;
 
         for (PresupuestoCreacionDTO.DetalleItemDTO item : dto.getItems()) {
-            Producto producto = productoRepository.findById(item.getIdProducto()).orElseThrow();
+            Producto producto = productosNuevosResueltos.get(item.getIdProducto());
             int yaDespachado = despachadosGenericos.getOrDefault(item.getIdProducto(), 0);
-            
+
             if (item.getCantidad() < yaDespachado) {
                 throw new RuntimeException("La cantidad de '" + producto.getNombreproducto() + "' no puede ser menor a lo despachado (" + yaDespachado + ").");
             }
@@ -265,14 +530,26 @@ public class PresupuestoService {
             }
         }
 
+        // 6. Recalcular estado del presupuesto y registrar historial con detalle JSON de cambios
+        String detalleCambioJson = auditoriaCambios.tieneCambios()
+                ? serializarAuditoria(auditoriaCambios)
+                : null;
+
+        boolean tieneAlgunDespachado = despachadosGenericos.values().stream().anyMatch(v -> v > 0);
         if ("DESPACHADO".equals(presupuesto.getEstado()) && hayNuevosPendientes) {
             presupuesto.setEstado("DESPACHO PARCIAL");
-            presupuestoHistorialRepository.save(new PresupuestoHistorial(presupuesto, usuarioEditor, "REACTIVACION"));
-        } else {
-            presupuestoHistorialRepository.save(new PresupuestoHistorial(presupuesto, usuarioEditor, "EDICION"));
+            presupuestoHistorialRepository.save(new PresupuestoHistorial(presupuesto, usuarioEditor, "REACTIVACION", detalleCambioJson));
+        } else if ("DESPACHO PARCIAL".equals(presupuesto.getEstado()) && !hayNuevosPendientes && tieneAlgunDespachado) {
+            presupuesto.setEstado("DESPACHADO");
+            presupuestoHistorialRepository.save(new PresupuestoHistorial(presupuesto, usuarioEditor, "DESPACHO TOTAL", detalleCambioJson));
+        } else if (auditoriaCambios.tieneCambios()) {
+            presupuestoHistorialRepository.save(new PresupuestoHistorial(presupuesto, usuarioEditor, "EDICION", detalleCambioJson));
         }
 
-        notificacionService.registrar(usuarioEditor.getNombreusuario(), "ha editado el Presupuesto #" + presupuesto.getIdPresupuesto());
+        if (auditoriaCambios.tieneCambios()) {
+            notificacionService.registrar(usuarioEditor.getNombreusuario(), "ha editado el Presupuesto #" + presupuesto.getIdPresupuesto());
+        }
+
         return presupuestoRepository.save(presupuesto);
     }
 
@@ -282,7 +559,6 @@ public class PresupuestoService {
         Integer idUbicacionPresupuesto = presupuesto.getUbicacion().getIdUbicacion();
         List<PresupuestoDetalle> detalles = presupuestoDetalleRepository.findByPresupuesto(presupuesto);
 
-        // Equipos físicos que ya fueron despachados parcialmente en ESTE presupuesto
         Map<Integer, Integer> yaDespachadoEnEstePresupuesto = detalles.stream()
                 .filter(d -> d.getProductoFisico() != null && d.getCantidad_despachada() != null && d.getCantidad_despachada() > 0)
                 .collect(Collectors.groupingBy(
@@ -307,7 +583,6 @@ public class PresupuestoService {
                 dto.setUnidadMedida(detalle.getProducto().getUnidadMedida().getAbreviaturaunidadmedida());
             }
 
-            // Apuntar siempre a la fila pendiente (donde productoFisico es null) para no borrar despachos parciales previos
             if (detalle.getProductoFisico() == null) {
                 dto.setIdDetalle(detalle.getIdPresupuestoDetalle());
             }
@@ -525,7 +800,7 @@ public class PresupuestoService {
     public void despacharPresupuesto(Long idPresupuesto, DespachoPayloadDTO payload) {
         Presupuesto presupuesto = this.obtenerPorId(idPresupuesto);
         Usuario usuario = usuarioRepository.findById(payload.getIdUsuario()).orElseThrow();
-        
+
         boolean seDespachoAlgo = false;
         List<PresupuestoDetalle> detallesActuales = presupuestoDetalleRepository.findByPresupuesto(presupuesto);
 
@@ -533,7 +808,6 @@ public class PresupuestoService {
             if (itemReq.getCantidadADespachar() <= 0) continue;
 
             PresupuestoDetalle detalleOrigen = presupuestoDetalleRepository.findById(itemReq.getIdDetalle()).orElseThrow();
-            // Blindaje para despachos parciales: asegurar que detalleOrigen sea siempre la fila pendiente (productoFisico == null)
             if (detalleOrigen.getProductoFisico() != null) {
                 Integer idProdGen = detalleOrigen.getProducto().getIdProducto();
                 detalleOrigen = detallesActuales.stream()
@@ -563,15 +837,14 @@ public class PresupuestoService {
                 }
 
                 inventarioService.registrarMovimiento(
-                    productoFisico.getIdProducto(), 
-                    ID_BODEGA_DESPACHO.intValue(), 
-                    "DESPACHO", 
-                    itemReq.getCantidadADespachar(), 
-                    payload.getIdUsuario(), 
-                    "Despacho Aut. Presupuesto #" + idPresupuesto
+                        productoFisico.getIdProducto(),
+                        ID_BODEGA_DESPACHO.intValue(),
+                        "DESPACHO",
+                        itemReq.getCantidadADespachar(),
+                        payload.getIdUsuario(),
+                        "Despacho Aut. Presupuesto #" + idPresupuesto
                 );
             } else {
-                // EQUIPOS INFORMÁTICOS: Valida stock en bodegas físicas O asignación activa en la misma ubicación
                 int yaDespachadoEnEste = detallesActuales.stream()
                         .filter(d -> d.getProductoFisico() != null && d.getProductoFisico().getIdProducto().equals(productoFisico.getIdProducto()))
                         .mapToInt(d -> d.getCantidad_despachada() != null ? d.getCantidad_despachada() : 0)
@@ -598,13 +871,12 @@ public class PresupuestoService {
                 }
             }
 
-            // 2. AGRUPACIÓN DOCUMENTAL EN PRESUPUESTO_DETALLE
             final PresupuestoDetalle refDetalleOrigen = detalleOrigen;
             PresupuestoDetalle existenteFisico = detallesActuales.stream()
-                .filter(d -> d.getProductoFisico() != null 
-                          && d.getProductoFisico().getIdProducto().equals(productoFisico.getIdProducto())
-                          && d.getProducto().getIdProducto().equals(refDetalleOrigen.getProducto().getIdProducto()))
-                .findFirst().orElse(null);
+                    .filter(d -> d.getProductoFisico() != null
+                            && d.getProductoFisico().getIdProducto().equals(productoFisico.getIdProducto())
+                            && d.getProducto().getIdProducto().equals(refDetalleOrigen.getProducto().getIdProducto()))
+                    .findFirst().orElse(null);
 
             if (existenteFisico != null) {
                 existenteFisico.setCantidad_solicitada(existenteFisico.getCantidad_solicitada() + itemReq.getCantidadADespachar());
@@ -613,15 +885,14 @@ public class PresupuestoService {
             } else {
                 PresupuestoDetalle nuevoDespacho = new PresupuestoDetalle();
                 nuevoDespacho.setPresupuesto(presupuesto);
-                nuevoDespacho.setProducto(detalleOrigen.getProducto()); 
-                nuevoDespacho.setProductoFisico(productoFisico); 
+                nuevoDespacho.setProducto(detalleOrigen.getProducto());
+                nuevoDespacho.setProductoFisico(productoFisico);
                 nuevoDespacho.setCantidad_solicitada(itemReq.getCantidadADespachar());
                 nuevoDespacho.setCantidad_despachada(itemReq.getCantidadADespachar());
                 presupuestoDetalleRepository.save(nuevoDespacho);
                 detallesActuales.add(nuevoDespacho);
             }
 
-            // 3. Reducir lo pendiente en la línea original
             detalleOrigen.setCantidad_solicitada(detalleOrigen.getCantidad_solicitada() - itemReq.getCantidadADespachar());
             if (detalleOrigen.getCantidad_solicitada() <= 0) {
                 presupuestoDetalleRepository.delete(detalleOrigen);
@@ -635,7 +906,6 @@ public class PresupuestoService {
         if (!seDespachoAlgo) throw new RuntimeException("No se procesó ningún despacho.");
         presupuestoDetalleRepository.flush();
 
-        // 4. Generar correlativo independiente del Acta de Movimiento de Materiales (si aún no tiene)
         if (presupuesto.getNumeroActa() == null || presupuesto.getNumeroActa().trim().isEmpty()) {
             int anioActual = Year.now().getValue();
             int siguienteCorrelativo = calcularSiguienteCorrelativoActa(anioActual);
@@ -645,7 +915,6 @@ public class PresupuestoService {
         }
         presupuesto.setFechaSalida(Instant.now());
 
-        // 5. Evaluar Estado del Presupuesto
         Map<Integer, Integer> solicitadosPorProducto = new HashMap<>();
         Map<Integer, Integer> despachadosPorProducto = new HashMap<>();
 
@@ -682,7 +951,7 @@ public class PresupuestoService {
         List<MovimientoStock> historialDespacho = movimientoStockRepository
                 .findByProductoAndBodegaOrdenado(idProductoFisico, ID_BODEGA_DESPACHO.intValue());
 
-        Map<Long, Integer> reservasActivas = new java.util.LinkedHashMap<>();
+        Map<Long, Integer> reservasActivas = new LinkedHashMap<>();
 
         for (MovimientoStock m : historialDespacho) {
             String tipo = m.getTipo() != null ? m.getTipo().trim().toUpperCase() : "";
@@ -756,7 +1025,7 @@ public class PresupuestoService {
                 .filter(m -> m.getProducto().getIdProducto().equals(idProductoFisico))
                 .collect(Collectors.toList());
 
-        Map<Integer, Integer> disponiblePorBodegaOrigen = new java.util.LinkedHashMap<>();
+        Map<Integer, Integer> disponiblePorBodegaOrigen = new LinkedHashMap<>();
         for (MovimientoStock m : movsOrigen) {
             Integer idBod = m.getBodega().getIdBodega();
             disponiblePorBodegaOrigen.put(idBod, disponiblePorBodegaOrigen.getOrDefault(idBod, 0) + m.getCantidad());
@@ -844,7 +1113,7 @@ public class PresupuestoService {
             }
         }
 
-        String refOrigen = "Preparación para Presupuesto: " + idPresupuesto; 
+        String refOrigen = "Preparación para Presupuesto: " + idPresupuesto;
         List<MovimientoStock> movimientosOrigen = movimientoStockRepository.findMovimientosDeOrigen(refOrigen);
         List<PresupuestoDetalle> detallesCrudos = presupuestoDetalleRepository.findByPresupuesto(presupuesto);
 
@@ -860,7 +1129,7 @@ public class PresupuestoService {
             int totalReq = lineas.stream().mapToInt(PresupuestoDetalle::getCantidad_solicitada).sum();
             int totalDesp = lineas.stream().mapToInt(d -> d.getCantidad_despachada() != null ? d.getCantidad_despachada() : 0).sum();
             int pendiente = totalReq - totalDesp;
-            
+
             DespachoReporteDTO.DetalleDespachoItem itemPadre = new DespachoReporteDTO.DetalleDespachoItem();
             itemPadre.setSkuGenerico(productoGenerico.getSkuproducto());
             itemPadre.setNombreGenerico(productoGenerico.getNombreproducto());
@@ -868,22 +1137,22 @@ public class PresupuestoService {
             itemPadre.setCantidadSolicitada(totalReq);
             itemPadre.setCantidadDespachada(totalDesp);
             itemPadre.setCantidadPendiente(pendiente);
-            
+
             if (pendiente == 0) itemPadre.setEstadoItem("COMPLETADO");
             else if (totalDesp > 0) itemPadre.setEstadoItem("PARCIAL");
             else itemPadre.setEstadoItem("PENDIENTE");
-            
+
             List<DespachoReporteDTO.SubItemDespacho> entregasFisicas = new ArrayList<>();
-            
+
             Map<Integer, Producto> mapProductosFisicos = new HashMap<>();
             Map<Integer, Integer> mapCantidadesFisicas = new HashMap<>();
-            
+
             for (PresupuestoDetalle linea : lineas) {
                 if (linea.getCantidad_despachada() != null && linea.getCantidad_despachada() > 0 && linea.getProductoFisico() != null) {
                     Producto prodFisico = linea.getProductoFisico();
                     mapProductosFisicos.put(prodFisico.getIdProducto(), prodFisico);
-                    mapCantidadesFisicas.put(prodFisico.getIdProducto(), 
-                        mapCantidadesFisicas.getOrDefault(prodFisico.getIdProducto(), 0) + linea.getCantidad_despachada());
+                    mapCantidadesFisicas.put(prodFisico.getIdProducto(),
+                            mapCantidadesFisicas.getOrDefault(prodFisico.getIdProducto(), 0) + linea.getCantidad_despachada());
                 }
             }
 
@@ -900,14 +1169,14 @@ public class PresupuestoService {
                         ? prodFisico.getSerieproducto() : "S/N";
                 String invStr = (prodFisico.getInventarioproducto() != null && !prodFisico.getInventarioproducto().trim().isEmpty())
                         ? prodFisico.getInventarioproducto() : "S/I";
-                
+
                 List<MovimientoStock> movsFisicos = movimientosOrigen.stream()
                         .filter(m -> m.getProducto().getIdProducto().equals(prodFisico.getIdProducto()))
                         .collect(Collectors.toList());
-                        
+
                 Map<String, Integer> agrupadoPorBodega = movsFisicos.stream()
                         .collect(Collectors.groupingBy(m -> m.getBodega().getNombrebodega(), Collectors.summingInt(MovimientoStock::getCantidad)));
-                        
+
                 int yaMapeado = 0;
                 for (Map.Entry<String, Integer> bEntry : agrupadoPorBodega.entrySet()) {
                     int aAsignar = Math.min(bEntry.getValue(), cantEntregadaFisico - yaMapeado);
@@ -926,7 +1195,7 @@ public class PresupuestoService {
                         yaMapeado += aAsignar;
                     }
                 }
-                
+
                 if (yaMapeado < cantEntregadaFisico) {
                     String nombreBodegaOrigen = "Bodega Despacho";
                     if (!esMat) {
@@ -961,11 +1230,11 @@ public class PresupuestoService {
                     entregasFisicas.add(sub);
                 }
             }
-            
+
             itemPadre.setEntregasFisicas(entregasFisicas);
             itemsDTO.add(itemPadre);
         }
-        
+
         reporte.setItems(itemsDTO);
         return reporte;
     }

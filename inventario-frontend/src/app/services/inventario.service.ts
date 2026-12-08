@@ -63,4 +63,8 @@ export class InventarioService {
     return this.http.get<any[]>(`${this.apiUrl}/snapshots/buscar?idBodega=${idBodega}&inicio=${inicio}&fin=${fin}`);
   }
 
+  consultarDisponibilidadMateriales(): Observable<any[]> {
+    return this.http.get<any[]>(`${this.apiUrl}/consulta-materiales`);
+  }
+
 }

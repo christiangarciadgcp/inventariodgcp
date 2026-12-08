@@ -1,11 +1,11 @@
 /* --- HEADER BRAND --- */
 .card-header-brand {
   background: linear-gradient(135deg, #031e3f 0%, #153863 100%);
-  border-bottom: 1px solid rgba(0,0,0,0.1);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.1);
 }
 
 .bg-white-20 {
-  background-color: rgba(255,255,255, 0.2);
+  background-color: rgba(255, 255, 255, 0.2);
   width: 45px;
   height: 45px;
   border-radius: 50%;
@@ -16,7 +16,7 @@
 
 /* --- TARJETA --- */
 .card {
-  box-shadow: 0 10px 30px rgba(0,0,0,0.08) !important;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08) !important;
 }
 
 /* --- INPUTS --- */
@@ -30,6 +30,23 @@
   align-items: center;
 }
 
+/* Píldora de unidad de medida dentro de Buscar Producto */
+.badge-unidad-input {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 50px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  background-color: #ebf3fe;
+  color: #153863;
+  border: 1px solid #c3d9fe;
+  white-space: nowrap;
+  user-select: none;
+}
+
 /* --- BARRA AGREGAR --- */
 .add-bar-container {
   background-color: #fcfcfc;
@@ -38,7 +55,7 @@
 
 /* --- BOTONES --- */
 .btn-add-custom {
-  height: 56px;
+  height: 50px;
   background: linear-gradient(135deg, #031e3f 0%, #153863 100%);
   color: #ffffff;
   font-weight: 600;
@@ -51,6 +68,7 @@
   box-shadow: 0 4px 6px rgba(3, 30, 63, 0.3);
   transition: all 0.2s ease;
   cursor: pointer;
+  margin-top: 30px;
 }
 
 .btn-add-custom:disabled {
@@ -78,54 +96,43 @@
   border-color: #edf2f7 !important;
 }
 
-
-/* Líneas divisorias muy sutiles entre cada registro */
 .mat-mdc-cell {
   border-bottom: 1px solid #e8e6e6 !important;
 }
 
-/* Quitar la línea en la última fila para que no choque con el borde de la tabla */
 .mat-mdc-row:last-child .mat-mdc-cell {
   border-bottom: none !important;
 }
 
-/* Efecto suave al pasar el mouse por una fila */
 .hover-row:hover {
   background-color: #f8faff !important;
 }
 
-.mat-mdc-header-cell {
-  color: #000000 !important; /* Gris pizarra oscuro y nítido */
-  font-size: 0.75rem !important;
-  font-weight: 700 !important;
-  letter-spacing: 0.8px;
-  border-bottom: 1px solid #e2e8f0 !important; /* Línea suave bajo el encabezado */
-}
-
 .mat-mdc-header-row {
-  background: #ffffff;
+  background-color: #f8f9fa !important;
   border-bottom: 2px solid #1467bb !important;
   height: 50px;
 }
 
+.mat-mdc-header-cell {
+  background-color: #f8f9fa !important;
+  color: #000000 !important;
+  font-size: 0.75rem !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.8px;
+  border-bottom: 1px solid #e2e8f0 !important;
+}
+
 .mat-column-producto {
-  width: 32%;
-}
-
-.mat-column-marca-modelo {
-  width: 22%;
-}
-
-.mat-column-serie-inventario {
-  width: 22%;
+  width: 58%;
 }
 
 .mat-column-cantidad {
-  width: 14%;
+  width: 28%;
 }
 
 .mat-column-acciones {
-  width: 10%;
+  width: 14%;
 }
 
 .avatar-item {
@@ -139,15 +146,141 @@
   justify-content: center;
   font-weight: 700;
   font-size: 1.2rem;
+  flex-shrink: 0;
 }
 
-.badge-pill-qty {
+/* --- SELECTOR DE CANTIDAD TIPO CARRITO --- */
+.qty-stepper {
+  display: inline-flex;
+  align-items: center;
   background-color: #f1f5f9;
-  border: 1px solid #e2e8f0;
-  color: #1e293b;
-  padding: 6px 16px;
-  border-radius: 20px;
+  border: 1px solid #cbd5e1;
+  border-radius: 50px;
+  padding: 3px;
+  height: 38px;
+  gap: 2px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+.qty-stepper:hover {
+  border-color: #94a3b8;
+}
+
+.qty-stepper:focus-within {
+  background-color: #ffffff;
+  border-color: #153863;
+  box-shadow: 0 0 0 3px rgba(21, 56, 99, 0.12);
+}
+
+.qty-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+  transition: transform 0.12s ease, background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.qty-btn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.qty-btn mat-icon {
+  font-size: 17px !important;
+  width: 17px !important;
+  height: 17px !important;
+  line-height: 17px !important;
+}
+
+/* Botón Menos (-): acento rojo */
+.qty-btn-minus {
+  background-color: #fee2e2;
+  color: #dc2626;
+  box-shadow: 0 1px 3px rgba(220, 38, 38, 0.15);
+}
+
+.qty-btn-minus:hover:not(:disabled) {
+  background-color: #dc2626;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.3);
+}
+
+.qty-btn-minus:disabled {
+  background-color: rgba(255, 255, 255, 0.55);
+  color: #cbd5e1;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+/* Botón Más (+): acento azul marino corporativo */
+.qty-btn-plus {
+  background: linear-gradient(135deg, #031e3f 0%, #153863 100%);
+  color: #ffffff;
+  box-shadow: 0 2px 5px rgba(3, 30, 63, 0.28);
+}
+
+.qty-btn-plus:hover:not(:disabled) {
+  filter: brightness(115%);
+  box-shadow: 0 3px 8px rgba(3, 30, 63, 0.35);
+}
+
+/* Input numérico central sin bordes rígidos */
+.qty-input {
+  width: 56px;
+  height: 30px;
+  border: none;
+  background: transparent;
+  text-align: center;
+  font-weight: 800;
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+  color: #0f172a;
+  outline: none;
+  padding: 0 2px;
+  -moz-appearance: textfield;
+}
+
+.qty-input::-webkit-outer-spin-button,
+.qty-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+/* Píldora de unidad de medida alineada junto al stepper */
+.qty-unit-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 50px;
+  font-size: 0.75rem;
   font-weight: 700;
+  background-color: #ebf3fe;
+  color: #153863;
+  border: 1px solid #c3d9fe;
+  user-select: none;
+}
+
+/* Botón Eliminar fila */
+.action-btn.delete {
+  color: #dc2626;
+  transition: background-color 0.15s ease, transform 0.15s ease;
+}
+
+.action-btn.delete:hover:not(:disabled) {
+  background-color: #fee2e2;
+  transform: scale(1.08);
+}
+
+.action-btn.delete:disabled {
+  color: #cbd5e1;
 }
 
 .hover-danger:hover {

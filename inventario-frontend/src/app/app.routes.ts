@@ -53,6 +53,7 @@ import {InventarioConsultaComponent} from './components/inventario/inventario-co
 import { AsignacionListComponent } from './components/asignacion/asignacion-list/asignacion-list.component';
 import { AsignacionFormComponent } from './components/asignacion/asignacion-form/asignacion-form.component';
 import { AsignacionTrazabilidadComponent } from './components/asignacion/asignacion-trazabilidad/asignacion-trazabilidad.component';
+import {cambiosSinGuardarGuard} from './guards/cambios-guard';
 
 export const routes: Routes = [
 
@@ -180,12 +181,14 @@ export const routes: Routes = [
           {
             path: 'nuevo_presupuesto',
             component: PresupuestoFormComponent,
+            canDeactivate: [cambiosSinGuardarGuard],
             title: 'Nuevo Presupuesto',
             data: {breadcrumb: 'Nuevo Presupuesto'}
           },
           {
             path: 'editar_presupuesto/:id',
             component: PresupuestoFormComponent,
+            canDeactivate: [cambiosSinGuardarGuard],
             title: ' Editar Presupuesto',
             data: {breadcrumb: 'Editar Presupuesto'}
           },

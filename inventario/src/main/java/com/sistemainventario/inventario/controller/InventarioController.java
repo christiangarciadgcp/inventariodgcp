@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.*;
 
 import com.sistemainventario.inventario.dto.AjusteStockDTO;
 import com.sistemainventario.inventario.dto.DescargoDTO;
+import com.sistemainventario.inventario.dto.MaterialConsultaDTO;
 import com.sistemainventario.inventario.dto.MovimientoDTO;
 import com.sistemainventario.inventario.dto.MovimientoStockDTO;
 import com.sistemainventario.inventario.model.Bodega;
@@ -52,6 +53,10 @@ public class InventarioController {
         return ResponseEntity.ok(inventarioService.listarInventarioConsolidadoExistente());
     }
     
+    @GetMapping("/consulta-materiales")
+    public ResponseEntity<List<MaterialConsultaDTO>> consultarDisponibilidadMateriales() {
+        return ResponseEntity.ok(inventarioService.consultarDisponibilidadMateriales());
+    }
     
     /* Buscar movimientos por rango de fechas y tipo opcional */
     @GetMapping("/movimientos/buscar")

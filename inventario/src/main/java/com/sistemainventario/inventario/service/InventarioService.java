@@ -2,6 +2,7 @@ package com.sistemainventario.inventario.service;
 
 import com.sistemainventario.inventario.dto.AjusteStockDTO;
 import com.sistemainventario.inventario.dto.DescargoDTO;
+import com.sistemainventario.inventario.dto.MaterialConsultaDTO;
 import com.sistemainventario.inventario.dto.MovimientoDTO;
 import com.sistemainventario.inventario.dto.MovimientoItemDTO;
 import com.sistemainventario.inventario.dto.MovimientoStockDTO;
@@ -10,8 +11,17 @@ import com.sistemainventario.inventario.repository.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.Optional;
+import java.util.Set;
+import java.text.Collator;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
 import org.springframework.data.domain.Sort;
 
 @Service
@@ -53,6 +63,85 @@ public class InventarioService {
     @Transactional(readOnly = true)
     public List<Inventario> listarStockPorProducto(Integer idProducto){
         return inventarioRepository.findByIdIdProducto(idProducto);
+    }
+
+    @Transactional(readOnly = true)
+    public List<MaterialConsultaDTO> consultarDisponibilidadMateriales() {
+        List<Object[]> filasProductos = productoRepository.findResumenBaseYStandaloneActivos();
+        List<Object[]> filasStock = inventarioRepository.findStockAgrupadoParaConsulta();
+
+        Map<Integer, MaterialConsultaDTO> mapa = new LinkedHashMap<>();
+        Map<Integer, Set<String>> marcasPorProducto = new HashMap<>();
+        Map<Integer, Map<String, Integer>> bodegasPorProducto = new HashMap<>();
+
+        for (Object[] fila : filasProductos) {
+            Integer idProd = ((Number) fila[0]).intValue();
+            String sku = (String) fila[1];
+            String nombre = (String) fila[2];
+            String unidad = (String) fila[3];
+
+            MaterialConsultaDTO dto = new MaterialConsultaDTO();
+            dto.setIdProducto(idProd);
+            dto.setSku(sku);
+            dto.setNombreGenerico(nombre);
+            dto.setUnidadMedida(unidad != null ? unidad : "U");
+            dto.setTotalStockGlobal(0);
+            mapa.put(idProd, dto);
+        }
+
+        for (Object[] fila : filasStock) {
+            Integer idTarget = ((Number) fila[0]).intValue();
+            String nombreBodega = (String) fila[1];
+            String nombreMarca = (String) fila[2];
+            int cantidad = ((Number) fila[3]).intValue();
+
+            MaterialConsultaDTO dto = mapa.get(idTarget);
+            if (dto == null) continue;
+
+            dto.setTotalStockGlobal(dto.getTotalStockGlobal() + cantidad);
+
+            if (nombreMarca != null && !nombreMarca.trim().isEmpty()) {
+                marcasPorProducto
+                        .computeIfAbsent(idTarget, k -> new LinkedHashSet<>())
+                        .add(nombreMarca.trim());
+            }
+
+            if (nombreBodega != null) {
+                bodegasPorProducto
+                        .computeIfAbsent(idTarget, k -> new LinkedHashMap<>())
+                        .merge(nombreBodega, cantidad, Integer::sum);
+            }
+        }
+
+        for (Map.Entry<Integer, MaterialConsultaDTO> entry : mapa.entrySet()) {
+            Integer id = entry.getKey();
+            MaterialConsultaDTO dto = entry.getValue();
+
+            Set<String> marcas = marcasPorProducto.get(id);
+            if (marcas != null) {
+                dto.setMarcas(new ArrayList<>(marcas));
+            }
+
+            Map<String, Integer> bodegas = bodegasPorProducto.get(id);
+            if (bodegas != null) {
+                List<MaterialConsultaDTO.BodegaCantidadDTO> desglose = new ArrayList<>();
+                bodegas.forEach((nomBod, cant) ->
+                        desglose.add(new MaterialConsultaDTO.BodegaCantidadDTO(nomBod, cant))
+                );
+                dto.setDesglosePorBodega(desglose);
+            }
+        }
+
+        Collator collatorEs = Collator.getInstance(Locale.forLanguageTag("es"));
+        collatorEs.setStrength(Collator.PRIMARY);
+
+        List<MaterialConsultaDTO> resultado = new ArrayList<>(mapa.values());
+        resultado.sort((a, b) -> collatorEs.compare(
+                a.getNombreGenerico() != null ? a.getNombreGenerico() : "",
+                b.getNombreGenerico() != null ? b.getNombreGenerico() : ""
+        ));
+
+        return resultado;
     }
 
     @Transactional
