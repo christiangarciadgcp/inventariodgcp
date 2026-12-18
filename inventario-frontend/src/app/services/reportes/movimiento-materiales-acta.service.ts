@@ -210,9 +210,9 @@ export class MovimientoMaterialesActaService {
       },
       columnStyles: {
         0: { halign: 'center', cellWidth: 20, fontStyle: 'normal' },
-        1: { halign: 'left', cellWidth: 76, fontStyle: 'normal' },
+        1: { halign: 'left', cellWidth: 73, fontStyle: 'normal' },
         2: { halign: 'center', cellWidth: 32 },
-        3: { halign: 'center', cellWidth: 30, fontStyle: 'normal' },
+        3: { halign: 'center', cellWidth: 33, fontStyle: 'normal' },
         4: { halign: 'center', cellWidth: 30, fontStyle: 'normal' }
       }
     });
