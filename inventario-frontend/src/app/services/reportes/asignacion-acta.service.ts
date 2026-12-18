@@ -312,14 +312,14 @@ export class AsignacionActaService {
     // ==========================================
     // EVALUACIÓN Y SECCIÓN DE FIRMA CENTRADA
     // ==========================================
-    const altoFirmaRequerido = 50; // 40 mm espacio de firma + 8.5 mm texto de nombre y cargo
+    const altoFirmaRequerido = 30; // 40 mm espacio de firma + 8.5 mm texto de nombre y cargo
     let yLineaFirma: number;
 
     if (yFinObservaciones + altoFirmaRequerido > LIMITE_INFERIOR_PAGINA) {
       doc.addPage();
       yLineaFirma = 55;
     } else {
-      yLineaFirma = yFinObservaciones + 40;
+      yLineaFirma = yFinObservaciones + 30;
     }
 
     const centroPagina = pageWidth / 2;
